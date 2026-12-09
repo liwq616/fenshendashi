@@ -66,18 +66,20 @@ jobs:
           p_app = pathlib.Path("app/build.gradle")
           s_app = p_app.read_text(encoding="utf-8")
           s_app = re.sub(
-              r'buildConfigField\s+"String",\s+"UPDATE_GITHUB_REPO",\s+".*?"',
-              f'buildConfigField "String", "UPDATE_GITHUB_REPO", "\\"{repo}\\""',
+              r'buildConfigField\s+"String",\s+"UPDATE_GITHUB_REPO",[^\r\n]*',
+              lambda _: f'buildConfigField "String", "UPDATE_GITHUB_REPO", "\\"{repo}\\""',
               s_app,
           )
           p_app.write_text(s_app, encoding="utf-8")
 
           p_root = pathlib.Path("build.gradle")
           s_root = p_root.read_text(encoding="utf-8")
-          s_root = re.sub(r'versionName\s*=\s*"[^"]*"', f'versionName = "{ver}"', s_root)
-          s_root = re.sub(r'versionCode\s*=\s*\d+', f'versionCode = {vcode}', s_root)
+          s_root = re.sub(r'versionName\s*=\s*"[^"]*"', lambda _: f'versionName = "{ver}"', s_root)
+          s_root = re.sub(r'versionCode\s*=\s*\d+', lambda _: f'versionCode = {vcode}', s_root)
           p_root.write_text(s_root, encoding="utf-8")
           PY
+          grep -n "UPDATE_GITHUB_REPO" app/build.gradle
+          grep -n "version" build.gradle
 
       - name: Prepare gradlew
         run: |

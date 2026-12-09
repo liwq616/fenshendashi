@@ -32,28 +32,57 @@ jobs:
           java-version: '21'
           cache: 'gradle'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Accept Android SDK licenses & install NDK 29
+      - name: Accept Android SDK licenses & install SDK 35 + NDK 29
         run: |
-          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
-          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;29.0.13846066"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> $GITHUB_ENV
+          SDKMANAGER=$(find "$SDK_ROOT" -name sdkmanager -type f 2>/dev/null | head -n 1)
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found under $SDK_ROOT"
+            exit 1
+          fi
+          echo "Using sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;29.0.13846066"
 
       - name: Configure repo and version from tag
         id: meta
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag_name }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUM: ${{ github.run_number }}
         run: |
-          TAG="${{ github.event.inputs.tag_name || github.ref_name }}"
+          TAG="${INPUT_TAG:-$REF_NAME}"
           VER="${TAG#v}"
+          VCODE=$((400 + RUN_NUM))
           echo "tag=$TAG" >> $GITHUB_OUTPUT
           echo "version=$VER" >> $GITHUB_OUTPUT
-          # Inject current GitHub owner/repo into app/build.gradle so the built APK checks THIS repo automatically
-          sed -i "s|buildConfigField \"String\", \"UPDATE_GITHUB_REPO\", \"\\\\\"[^\"]*\\\\\"\"|buildConfigField \"String\", \"UPDATE_GITHUB_REPO\", \"\\\\\"${{ github.repository }}\\\\\"\"|g" app/build.gradle
-          # Sync versionName with tag version
-          sed -i "s|versionName = \"[^\"]*\"|versionName = \"${VER}\"|g" build.gradle
+          echo "Release Tag=$TAG Version=$VER VersionCode=$VCODE Repo=$GITHUB_REPOSITORY"
+          python3 - "$VER" "$VCODE" "$GITHUB_REPOSITORY" <<'PY'
+          import pathlib, re, sys
+          ver, vcode, repo = sys.argv[1], sys.argv[2], sys.argv[3]
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x ./gradlew
+          p_app = pathlib.Path("app/build.gradle")
+          s_app = p_app.read_text(encoding="utf-8")
+          s_app = re.sub(
+              r'buildConfigField\s+"String",\s+"UPDATE_GITHUB_REPO",\s+".*?"',
+              f'buildConfigField "String", "UPDATE_GITHUB_REPO", "\\"{repo}\\""',
+              s_app,
+          )
+          p_app.write_text(s_app, encoding="utf-8")
+
+          p_root = pathlib.Path("build.gradle")
+          s_root = p_root.read_text(encoding="utf-8")
+          s_root = re.sub(r'versionName\s*=\s*"[^"]*"', f'versionName = "{ver}"', s_root)
+          s_root = re.sub(r'versionCode\s*=\s*\d+', f'versionCode = {vcode}', s_root)
+          p_root.write_text(s_root, encoding="utf-8")
+          PY
+
+      - name: Prepare gradlew
+        run: |
+          sed -i 's/\r$//' ./gradlew
+          chmod +x ./gradlew
 
       - name: Run Unit Tests & Build APKs
         run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon

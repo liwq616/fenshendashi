@@ -1,0 +1,71 @@
+name: Build & Publish Android APK to GitHub Releases
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release Tag (e.g. v4.0.1)'
+        required: true
+        default: 'v4.0.1'
+      release_notes:
+        description: 'Release Notes (optional)'
+        required: false
+        default: '优化沙盒虚拟定位与稳定性。'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: 'gradle'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses & install NDK 29
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;29.0.13846066"
+
+      - name: Configure repo and version from tag
+        id: meta
+        run: |
+          TAG="${{ github.event.inputs.tag_name || github.ref_name }}"
+          VER="${TAG#v}"
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+          echo "version=$VER" >> $GITHUB_OUTPUT
+          # Inject current GitHub owner/repo into app/build.gradle so the built APK checks THIS repo automatically
+          sed -i "s|buildConfigField \"String\", \"UPDATE_GITHUB_REPO\", \"\\\\\"[^\"]*\\\\\"\"|buildConfigField \"String\", \"UPDATE_GITHUB_REPO\", \"\\\\\"${{ github.repository }}\\\\\"\"|g" app/build.gradle
+          # Sync versionName with tag version
+          sed -i "s|versionName = \"[^\"]*\"|versionName = \"${VER}\"|g" build.gradle
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x ./gradlew
+
+      - name: Run Unit Tests & Build APKs
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
+
+      - name: Publish GitHub Release with APKs
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "虚拟定位助手 ${{ steps.meta.outputs.tag }}"
+          body: ${{ github.event.inputs.release_notes || '' }}
+          generate_release_notes: true
+          files: |
+            app/build/outputs/apk/debug/*arm64-v8a-debug.apk
+            app/build/outputs/apk/debug/*armeabi-v7a-debug.apk
+            app/build/outputs/apk/debug/*universal-debug.apk

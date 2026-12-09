@@ -1,5 +1,6 @@
 package top.niunaijun.blackboxa.data
 
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.util.Log
@@ -78,42 +79,79 @@ class AppsRepository {
         }
     }
 
+    private fun isAbiSupported(applicationInfo: ApplicationInfo): Boolean {
+        val baseFile = File(applicationInfo.sourceDir)
+        if (AbiUtils.isSupport(baseFile)) {
+            return true
+        }
+        val splits = applicationInfo.splitSourceDirs
+        if (splits != null) {
+            for (splitPath in splits) {
+                if (AbiUtils.isSupport(File(splitPath))) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     fun previewInstallList() {
         try {
             synchronized(mInstalledList) {
-                val installedApplications: List<ApplicationInfo> =
-                        BlackBoxCore.getPackageManager().getInstalledApplications(0)
+                val pm = BlackBoxCore.getPackageManager()
+                val appMap = LinkedHashMap<String, ApplicationInfo>()
+
+                try {
+                    val installedApplications: List<ApplicationInfo> = pm.getInstalledApplications(0)
+                    for (appInfo in installedApplications) {
+                        appMap[appInfo.packageName] = appInfo
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "getInstalledApplications failed: ${e.message}")
+                }
+
+                // Also query launchable apps via MAIN/LAUNCHER intent (helps on restricted OEM ROMs)
+                try {
+                    val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
+                        addCategory(Intent.CATEGORY_LAUNCHER)
+                    }
+                    val resolveInfos = pm.queryIntentActivities(launcherIntent, 0)
+                    for (ri in resolveInfos) {
+                        val appInfo = ri.activityInfo?.applicationInfo ?: continue
+                        if (!appMap.containsKey(appInfo.packageName)) {
+                            appMap[appInfo.packageName] = appInfo
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "queryIntentActivities failed: ${e.message}")
+                }
+
                 val installedList = mutableListOf<AppInfo>()
 
-                for (installedApplication in installedApplications) {
+                for (installedApplication in appMap.values) {
                     try {
-                        val file = File(installedApplication.sourceDir)
-
-                        if ((installedApplication.flags and ApplicationInfo.FLAG_SYSTEM) != 0)
-                                continue
-
-                        if (!AbiUtils.isSupport(file)) continue
-
-                        
                         if (BlackBoxCore.get().isBlackBoxApp(installedApplication.packageName)) {
-                            Log.d(
-                                    TAG,
-                                    "Filtering out BlackBox app: ${installedApplication.packageName}"
-                            )
                             continue
                         }
 
-                        val isXpModule = false
+                        val isSystem = (installedApplication.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                        val isUpdatedSystem = (installedApplication.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+                        if (isSystem && !isUpdatedSystem) {
+                            continue
+                        }
+
+                        if (!isAbiSupported(installedApplication)) {
+                            Log.d(TAG, "Skipping incompatible ABI app: ${installedApplication.packageName}")
+                            continue
+                        }
 
                         val info =
                                 AppInfo(
                                         safeLoadAppLabel(installedApplication),
-                                        safeLoadAppIcon(
-                                                installedApplication
-                                        ), 
+                                        safeLoadAppIcon(installedApplication),
                                         installedApplication.packageName,
                                         installedApplication.sourceDir,
-                                        isXpModule
+                                        false
                                 )
                         installedList.add(info)
                     } catch (e: Exception) {
@@ -123,6 +161,7 @@ class AppsRepository {
                         )
                     }
                 }
+                installedList.sortBy { it.name.lowercase() }
                 this.mInstalledList.clear()
                 this.mInstalledList.addAll(installedList)
             }
@@ -134,18 +173,22 @@ class AppsRepository {
     fun getInstalledAppList(
             userID: Int,
             loadingLiveData: MutableLiveData<Boolean>,
-            appsLiveData: MutableLiveData<List<InstalledAppBean>>
+            appsLiveData: MutableLiveData<List<InstalledAppBean>>,
+            forceRefresh: Boolean = true
     ) {
         try {
             loadingLiveData.postValue(true)
+            if (forceRefresh || mInstalledList.isEmpty()) {
+                previewInstallList()
+            }
             synchronized(mInstalledList) {
                 val blackBoxCore = BlackBoxCore.get()
-                Log.d(TAG, mInstalledList.joinToString(","))
+                Log.d(TAG, "Loaded ${mInstalledList.size} installed apps")
                 val newInstalledList =
                         mInstalledList.map {
                             InstalledAppBean(
                                     it.name,
-                                    it.icon, 
+                                    it.icon,
                                     it.packageName,
                                     it.sourceDir,
                                     blackBoxCore.isInstalled(it.packageName, userID)

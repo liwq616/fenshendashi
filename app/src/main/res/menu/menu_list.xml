@@ -3,15 +3,18 @@
         xmlns:app="http://schemas.android.com/apk/res-auto">
 
     <item
-            android:id="@+id/list_choose"
-            android:title="@string/choose"
-            app:showAsAction="ifRoom">
-
-    </item>
-
-    <item
             android:id="@+id/list_search"
             android:title="@string/filter"
             android:icon="@drawable/ic_search"
             app:showAsAction="always" />
+
+    <item
+            android:id="@+id/list_refresh"
+            android:title="@string/refresh_app_list"
+            app:showAsAction="never" />
+
+    <item
+            android:id="@+id/list_choose"
+            android:title="@string/choose"
+            app:showAsAction="never" />
 </menu>

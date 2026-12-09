@@ -3,14 +3,20 @@ package top.niunaijun.blackboxa.view.list
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.view.Menu
 import android.view.MenuItem
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.recyclerview.widget.LinearLayoutManager
 import cbfg.rvadapter.RVAdapter
+import com.afollestad.materialdialogs.MaterialDialog
 import com.ferfalk.simplesearchview.SimpleSearchView
 import top.niunaijun.blackboxa.R
 import top.niunaijun.blackboxa.bean.InstalledAppBean
@@ -28,6 +34,9 @@ class ListActivity : BaseActivity() {
     private lateinit var viewModel: ListViewModel
 
     private var appList: List<InstalledAppBean> = ArrayList()
+    private var currentUserId: Int = 0
+    private var hasPromptedAppListPermission: Boolean = false
+    private var needReloadOnResume: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -42,8 +51,51 @@ class ListActivity : BaseActivity() {
 
         viewBinding.recyclerView.layoutManager = LinearLayoutManager(this)
 
+        currentUserId = intent.getIntExtra("userID", 0)
+
         initSearchView()
         initViewModel()
+        requestInstalledAppsPermissionIfNeeded()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (needReloadOnResume) {
+            needReloadOnResume = false
+            viewModel.getInstallAppList(currentUserId)
+        }
+    }
+
+    private fun requestInstalledAppsPermissionIfNeeded() {
+        try {
+            // Xiaomi HyperOS / MIUI and China MSA devices require runtime GET_INSTALLED_APPS permission
+            val pmInfo = try {
+                packageManager.getPermissionInfo(PERMISSION_GET_INSTALLED_APPS, 0)
+            } catch (_: Exception) {
+                null
+            }
+            if (pmInfo != null &&
+                ContextCompat.checkSelfPermission(this, PERMISSION_GET_INSTALLED_APPS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(PERMISSION_GET_INSTALLED_APPS),
+                    REQ_GET_INSTALLED_APPS
+                )
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_GET_INSTALLED_APPS) {
+            viewModel.getInstallAppList(currentUserId)
+        }
     }
 
     private fun initSearchView() {
@@ -55,10 +107,12 @@ class ListActivity : BaseActivity() {
                     }
 
                     override fun onQueryTextCleared(): Boolean {
+                        filterApp("")
                         return true
                     }
 
                     override fun onQueryTextSubmit(query: String): Boolean {
+                        filterApp(query)
                         return true
                     }
                 }
@@ -69,8 +123,7 @@ class ListActivity : BaseActivity() {
         viewModel =
                 ViewModelProvider(this, InjectionUtil.getListFactory())
                         .get(ListViewModel::class.java)
-        val userID = intent.getIntExtra("userID", 0)
-        viewModel.getInstallAppList(userID)
+        viewModel.getInstallAppList(currentUserId)
         viewBinding.toolbarLayout.toolbar.setTitle(R.string.installed_app)
 
         viewModel.loadingLiveData.observe(this) {
@@ -88,19 +141,47 @@ class ListActivity : BaseActivity() {
                 filterApp("")
                 if (it.isNotEmpty()) {
                     viewBinding.stateView.showContent()
-                    viewModel.previewInstalledList()
                 } else {
                     viewBinding.stateView.showEmpty()
+                    maybeShowAppListPermissionGuide()
                 }
             }
         }
     }
 
+    private fun maybeShowAppListPermissionGuide() {
+        if (hasPromptedAppListPermission) return
+        hasPromptedAppListPermission = true
+        MaterialDialog(this).show {
+            title(R.string.app_list_perm_title)
+            message(R.string.app_list_perm_message)
+            positiveButton(R.string.app_list_perm_go_settings) {
+                needReloadOnResume = true
+                openAppSettings()
+            }
+            negativeButton(R.string.cancel)
+        }
+    }
+
+    private fun openAppSettings() {
+        try {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:$packageName")
+            }
+            startActivity(intent)
+        } catch (_: Exception) {
+        }
+    }
+
     private fun filterApp(newText: String) {
-        val newList =
-                this.appList.filter {
-                    it.name.contains(newText, true) or it.packageName.contains(newText, true)
-                }
+        val query = newText.trim()
+        val newList = if (query.isEmpty()) {
+            this.appList
+        } else {
+            this.appList.filter {
+                it.name.contains(query, true) || it.packageName.contains(query, true)
+            }
+        }
         mAdapter.setItems(newList)
     }
 
@@ -117,6 +198,7 @@ class ListActivity : BaseActivity() {
         finish()
     }
 
+    @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (viewBinding.searchView.isSearchOpen) {
             viewBinding.searchView.closeSearch()
@@ -126,8 +208,14 @@ class ListActivity : BaseActivity() {
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        if (item.itemId == R.id.list_choose) {
-            openDocumentedResult.launch("application/vnd.android.package-archive")
+        when (item.itemId) {
+            R.id.list_choose -> {
+                openDocumentedResult.launch("application/vnd.android.package-archive")
+            }
+            R.id.list_refresh -> {
+                hasPromptedAppListPermission = false
+                viewModel.getInstallAppList(currentUserId)
+            }
         }
         return true
     }
@@ -136,19 +224,13 @@ class ListActivity : BaseActivity() {
         menuInflater.inflate(R.menu.menu_list, menu)
         val item = menu!!.findItem(R.id.list_search)
         viewBinding.searchView.setMenuItem(item)
-
         return true
     }
 
-    override fun onStop() {
-        super.onStop()
-        viewModel.loadingLiveData.postValue(true)
-        viewModel.loadingLiveData.removeObservers(this)
-        viewModel.appsLiveData.postValue(null)
-        viewModel.appsLiveData.removeObservers(this)
-    }
-
     companion object {
+        private const val PERMISSION_GET_INSTALLED_APPS = "com.android.permission.GET_INSTALLED_APPS"
+        private const val REQ_GET_INSTALLED_APPS = 2001
+
         fun start(context: Context) {
             val intent = Intent(context, ListActivity::class.java)
             context.startActivity(intent)

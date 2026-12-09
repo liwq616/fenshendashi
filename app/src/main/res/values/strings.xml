@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">BlackBox</string>
-    <string name="choose">Choose</string>
+    <string name="choose">Pick APK File</string>
     <string name="choose_app">Choose App</string>
     <string name="installed_app">Installed App</string>
     <string name="installed_module">Installed Module</string>
@@ -149,4 +149,8 @@
     <string name="update_go_update">Update Now</string>
     <string name="update_later">Later</string>
     <string name="update_ignore_version">Ignore</string>
+    <string name="refresh_app_list">Refresh List</string>
+    <string name="app_list_perm_title">Enable App List Permission</string>
+    <string name="app_list_perm_message">No installed apps were found. On Xiaomi HyperOS / MIUI, please go to App Info -> Permissions and enable "Get installed apps" (读取应用列表), then return here.</string>
+    <string name="app_list_perm_go_settings">Open Settings</string>
 </resources>

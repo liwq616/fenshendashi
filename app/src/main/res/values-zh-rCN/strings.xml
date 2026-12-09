@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">BlackBox</string>
-    <string name="choose">手动选择</string>
+    <string name="choose">从文件选APK</string>
     <string name="choose_app">选择应用</string>
     <string name="installed_app">已安装应用</string>
     <string name="installed_module">已安装模块</string>
@@ -145,4 +145,8 @@
     <string name="update_go_update">立即前往更新</string>
     <string name="update_later">稍后再说</string>
     <string name="update_ignore_version">忽略此版本</string>
+    <string name="refresh_app_list">刷新应用列表</string>
+    <string name="app_list_perm_title">需要“读取应用列表”权限</string>
+    <string name="app_list_perm_message">当前未扫描到本机已安装应用。小米澎湃 OS 默认拦截应用列表读取，请点击下方按钮进入「权限管理」，开启「读取应用列表」权限后返回即可自动刷新。</string>
+    <string name="app_list_perm_go_settings">去开启权限</string>
 </resources>
